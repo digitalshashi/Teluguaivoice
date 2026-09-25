@@ -1,0 +1,10 @@
+{
+  "name": "Telugu Voice Studio",
+  "description": "A Telugu-first AI Voice Cloning and Text-to-Speech application featuring preset accents (Telangana, Andhra) and custom voice management.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
