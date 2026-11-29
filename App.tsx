@@ -4,72 +4,59 @@ import { VoiceProfile } from './types';
 import { Generator } from './pages/Generator';
 import { VoiceCloning } from './pages/VoiceCloning';
 import { Library } from './pages/Library';
-import { Mic2, LayoutGrid, Library as LibraryIcon, Menu, X } from 'lucide-react';
+import { TeluguGeeksStudio } from './pages/TeluguGeeksStudio';
+import { Mic2, LayoutGrid, Library as LibraryIcon, Menu, X, Terminal, Sparkles } from 'lucide-react';
 
 export default function App() {
-  const [currentView, setCurrentView] = useState<'home' | 'clone' | 'library'>('home');
-  const [activeVoiceId, setActiveVoiceId] = useState<string>('');
-
-  const loadSavedVoices = (): VoiceProfile[] => {
-    try {
-      const saved = localStorage.getItem('telugu_custom_voices');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch {}
-    return [];
-  };
-
-  const [voices, setVoices] = useState<VoiceProfile[]>(() => {
-    const custom = loadSavedVoices();
-    return [...custom, ...PRESET_VOICES];
-  });
+  const [currentView, setCurrentView] = useState<'home' | 'geeks' | 'clone' | 'library'>('home');
+  const [voices, setVoices] = useState<VoiceProfile[]>(PRESET_VOICES);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [prefilledText, setPrefilledText] = useState('');
+  const [prefilledVoiceId, setPrefilledVoiceId] = useState('');
 
   const handleVoiceCreated = (newVoice: VoiceProfile) => {
-    setVoices(prev => {
-      const updated = [newVoice, ...prev.filter(v => v.id !== newVoice.id)];
-      try {
-        const customOnly = updated.filter(v => v.source === 'Custom');
-        localStorage.setItem('telugu_custom_voices', JSON.stringify(customOnly));
-      } catch {}
-      return updated;
-    });
-    setActiveVoiceId(newVoice.id);
-    setCurrentView('home');
+    setVoices(prev => [newVoice, ...prev]);
+    setCurrentView('library');
   };
 
   const handleDeleteVoice = (id: string) => {
-    setVoices(prev => {
-      const updated = prev.filter(v => v.id !== id);
-      try {
-        const customOnly = updated.filter(v => v.source === 'Custom');
-        localStorage.setItem('telugu_custom_voices', JSON.stringify(customOnly));
-      } catch {}
-      return updated;
-    });
+    if (confirm("Are you sure you want to delete this voice?")) {
+        setVoices(prev => prev.filter(v => v.id !== id));
+    }
   };
 
   const handleLog = (voiceId: string, text: string) => {
     console.log(`[Audit Log] User generated audio. Voice: ${voiceId}, Text: "${text}", Time: ${new Date().toISOString()}`);
   };
 
-  const NavItem = ({ view, label, icon: Icon }: { view: 'home' | 'clone' | 'library', label: string, icon: any }) => (
+  const handleSendToGenerator = (text: string, voiceId?: string) => {
+    setPrefilledText(text);
+    if (voiceId) {
+      setPrefilledVoiceId(voiceId);
+    }
+    setCurrentView('home');
+  };
+
+  const NavItem = ({ view, label, icon: Icon, badge }: { view: 'home' | 'geeks' | 'clone' | 'library', label: string, icon: any, badge?: string }) => (
     <button
         onClick={() => {
             setCurrentView(view);
             setIsMobileMenuOpen(false);
         }}
-        className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all w-full text-left
+        className={`flex items-center justify-between px-4 py-3 rounded-xl transition-all w-full text-left
             ${currentView === view 
                 ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-200' 
                 : 'text-slate-600 hover:bg-slate-100'}`}
     >
-        <Icon size={20} />
-        <span className="font-medium font-telugu">{label}</span>
+        <div className="flex items-center gap-3">
+          <Icon size={20} />
+          <span className="font-medium font-telugu text-sm">{label}</span>
+        </div>
+        {badge && (
+          <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold ${currentView === view ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'}`}>
+            {badge}
+          </span>
+        )}
     </button>
   );
 
@@ -77,7 +64,7 @@ export default function App() {
     <div className="min-h-screen flex bg-slate-50">
       {/* Sidebar - Desktop */}
       <aside className="hidden md:flex w-72 flex-col bg-white border-r border-slate-200 p-6 fixed h-full z-10">
-        <div className="mb-10 flex items-center gap-3 text-indigo-700">
+        <div className="mb-8 flex items-center gap-3 text-indigo-700">
             <div className="p-2 bg-indigo-100 rounded-lg">
                 <Mic2 size={24} />
             </div>
@@ -87,8 +74,9 @@ export default function App() {
             </div>
         </div>
         
-        <nav className="space-y-2 flex-1">
+        <nav className="space-y-1.5 flex-1">
             <NavItem view="home" label={TELUGU_LABELS.navHome} icon={LayoutGrid} />
+            <NavItem view="geeks" label={TELUGU_LABELS.navGeeks} icon={Terminal} badge="NEW" />
             <NavItem view="clone" label={TELUGU_LABELS.navClone} icon={Mic2} />
             <NavItem view="library" label={TELUGU_LABELS.navLibrary} icon={LibraryIcon} />
         </nav>
@@ -121,8 +109,9 @@ export default function App() {
       {/* Mobile Menu */}
       {isMobileMenuOpen && (
         <div className="md:hidden fixed inset-0 bg-white z-10 pt-20 px-6">
-            <nav className="space-y-4">
+            <nav className="space-y-3">
                 <NavItem view="home" label={TELUGU_LABELS.navHome} icon={LayoutGrid} />
+                <NavItem view="geeks" label={TELUGU_LABELS.navGeeks} icon={Terminal} badge="NEW" />
                 <NavItem view="clone" label={TELUGU_LABELS.navClone} icon={Mic2} />
                 <NavItem view="library" label={TELUGU_LABELS.navLibrary} icon={LibraryIcon} />
             </nav>
@@ -135,22 +124,19 @@ export default function App() {
             <Generator 
               voices={voices} 
               onLog={handleLog} 
-              activeVoiceId={activeVoiceId} 
-              onSelectVoice={setActiveVoiceId} 
+              initialText={prefilledText}
+              initialVoiceId={prefilledVoiceId}
+              onNavigateToGeeks={() => setCurrentView('geeks')}
             />
+        )}
+        {currentView === 'geeks' && (
+            <TeluguGeeksStudio onSendToGenerator={handleSendToGenerator} />
         )}
         {currentView === 'clone' && (
             <VoiceCloning onVoiceCreated={handleVoiceCreated} />
         )}
         {currentView === 'library' && (
-            <Library 
-              voices={voices} 
-              onDelete={handleDeleteVoice} 
-              onSelectVoice={(id) => {
-                setActiveVoiceId(id);
-                setCurrentView('home');
-              }}
-            />
+            <Library voices={voices} onDelete={handleDeleteVoice} />
         )}
       </main>
     </div>

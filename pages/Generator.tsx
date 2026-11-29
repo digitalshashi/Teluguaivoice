@@ -1,25 +1,43 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Pause, Square, Download, Wand2, Sparkles, RefreshCw, Sliders, Volume2, Gauge, Zap, Activity, StopCircle, X, Timer, FileAudio, BrainCircuit, AlertCircle } from 'lucide-react';
+import { Play, Pause, Square, Download, Wand2, Sparkles, RefreshCw, Sliders, Volume2, Gauge, Zap, Activity, StopCircle, X, Timer, FileAudio, BrainCircuit, AlertCircle, Terminal } from 'lucide-react';
 import { VoiceProfile, VoiceSettings } from '../types';
-import { TELUGU_LABELS, TEST_SENTENCES, EMOTION_OPTIONS, GENERATION_TIPS, TTS_MODELS } from '../constants';
+import { TELUGU_LABELS, TEST_SENTENCES, EMOTION_OPTIONS, GENERATION_TIPS } from '../constants';
 import { generateSpeech } from '../services/geminiService';
+import { generateTeluguGeeksScript, EMOTION_TAGS } from '../services/teluguGeeksFormatter';
 
 interface GeneratorProps {
   voices: VoiceProfile[];
   onLog: (voiceId: string, text: string) => void;
-  activeVoiceId?: string;
-  onSelectVoice?: (id: string) => void;
+  initialText?: string;
+  initialVoiceId?: string;
+  onNavigateToGeeks?: () => void;
 }
 
-export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoiceId, onSelectVoice }) => {
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(activeVoiceId || voices[0]?.id || '');
-  const [text, setText] = useState('');
+export const Generator: React.FC<GeneratorProps> = ({ 
+  voices, 
+  onLog, 
+  initialText, 
+  initialVoiceId, 
+  onNavigateToGeeks 
+}) => {
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(initialVoiceId || voices[0]?.id || '');
+  const [text, setText] = useState(initialText || '');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isFormattingGeeks, setIsFormattingGeeks] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [generationError, setGenerationError] = useState<string | null>(null);
-  const [generationNotice, setGenerationNotice] = useState<string | null>(null);
-  const [lastGeneratedModel, setLastGeneratedModel] = useState<string>('gemini-3.8-flash-tts');
+
+  useEffect(() => {
+    if (initialText) {
+      setText(initialText);
+    }
+  }, [initialText]);
+
+  useEffect(() => {
+    if (initialVoiceId) {
+      setSelectedVoiceId(initialVoiceId);
+    }
+  }, [initialVoiceId]);
   
   // Audio Playback Refs
   const audioSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -46,26 +64,9 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
     bass: 50,
     emotion: 'Neutral',
     targetDuration: undefined,
-    dynamicEmotion: true,
-    model: 'gemini-3.8-flash-tts',
+    dynamicEmotion: true
   });
   const [showSettings, setShowSettings] = useState(true);
-
-  // Sync selected voice from props if changed externally (e.g., from Voice Cloning tab)
-  useEffect(() => {
-    if (activeVoiceId && voices.some(v => v.id === activeVoiceId)) {
-      setSelectedVoiceId(activeVoiceId);
-      const v = voices.find(voice => voice.id === activeVoiceId);
-      if (v?.source === 'Custom') {
-        setSettings(s => ({
-          ...s,
-          pitch: v.customPitch ?? s.pitch,
-          speed: v.customSpeed ?? s.speed,
-          bass: v.customBass ?? s.bass,
-        }));
-      }
-    }
-  }, [activeVoiceId, voices]);
 
   useEffect(() => {
     const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -73,9 +74,6 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
     return () => {
         if (ctx.state !== 'closed') ctx.close();
         if (timerIntervalRef.current) window.clearInterval(timerIntervalRef.current);
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-        }
     };
   }, []);
 
@@ -95,58 +93,6 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
     return () => clearInterval(interval);
   }, [isGenerating]);
 
-  const speakBrowserVoice = (spokenText: string) => {
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(spokenText);
-        const availVoices = window.speechSynthesis.getVoices();
-        const teVoice = availVoices.find(v => v.lang === 'te-IN' || v.lang.startsWith('te')) ||
-                        availVoices.find(v => v.lang === 'hi-IN' || v.lang.startsWith('hi')) ||
-                        availVoices.find(v => v.lang.includes('IN'));
-        if (teVoice) utterance.voice = teVoice;
-        utterance.rate = Math.max(0.5, Math.min(2.0, settings.speed || 1.0));
-        utterance.pitch = Math.max(0.5, Math.min(1.5, 1.0 + (settings.pitch || 0) * 0.08));
-        window.speechSynthesis.speak(utterance);
-      }
-    } catch {}
-  };
-
-  const playVoicePreviewSample = (e: React.MouseEvent, voice: VoiceProfile) => {
-    e.stopPropagation();
-    handleStopPlayback();
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(`నమస్కారం! నేను ${voice.name}.`);
-        const availVoices = window.speechSynthesis.getVoices();
-        const teVoice = availVoices.find(v => v.lang === 'te-IN' || v.lang.startsWith('te')) ||
-                        availVoices.find(v => v.lang === 'hi-IN' || v.lang.startsWith('hi')) ||
-                        availVoices.find(v => v.lang.includes('IN'));
-        if (teVoice) utterance.voice = teVoice;
-        utterance.rate = 1.0;
-        utterance.pitch = voice.gender === 'Female' ? 1.2 : 0.95;
-        window.speechSynthesis.speak(utterance);
-      }
-    } catch {}
-  };
-
-  const handleSelectVoice = (id: string) => {
-    // Pure silent selection - stop any previous playback
-    handleStopPlayback();
-    setSelectedVoiceId(id);
-    if (onSelectVoice) onSelectVoice(id);
-    const v = voices.find(voice => voice.id === id);
-    if (v?.source === 'Custom') {
-      setSettings(s => ({
-        ...s,
-        pitch: v.customPitch ?? s.pitch,
-        speed: v.customSpeed ?? s.speed,
-        bass: v.customBass ?? s.bass,
-      }));
-    }
-  };
-
   const handleGenerate = async () => {
     if (!text.trim() || !selectedVoiceId || !audioContext) return;
     
@@ -155,8 +101,6 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
     }
 
     setIsGenerating(true);
-    setGenerationError(null);
-    setGenerationNotice(null);
     handleStopPlayback(); // Reset existing audio
 
     if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -174,22 +118,17 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
 
       onLog(selectedVoice.id, text.substring(0, 50));
 
-      const { buffer, blob, modelUsed, warning } = await generateSpeech(
+      const { buffer, blob } = await generateSpeech(
           text, 
           selectedVoice.geminiMapping, 
           settings, 
-          audioContext,
-          selectedVoice.clonedStylePrompt
+          audioContext
       );
       
       if (abortControllerRef.current?.signal.aborted) return;
 
       currentAudioBufferRef.current = buffer;
       setTotalDuration(buffer.duration);
-      setLastGeneratedModel(modelUsed);
-      if (warning) {
-        setGenerationNotice(warning);
-      }
       const url = URL.createObjectURL(blob);
       setAudioUrl(url);
       
@@ -200,7 +139,7 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
        if (!abortControllerRef.current?.signal.aborted) {
           console.error("Generation failed:", error);
           const errorMsg = error?.message || "Internal error encountered. Please check your text or try a different voice.";
-          setGenerationError(errorMsg);
+          alert(`Synthesis failed: ${errorMsg}`);
        }
     } finally {
       if (!abortControllerRef.current?.signal.aborted) {
@@ -241,6 +180,7 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
     }
 
     source.onended = () => {
+        // Only stop if this is the active source
         if (audioSourceRef.current === source) {
             if (offsetRef.current + (audioContext.currentTime - startTimeRef.current) >= buffer.duration) {
                 handleStopPlayback();
@@ -265,9 +205,6 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
   };
 
   const handlePausePlayback = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
     if (audioSourceRef.current && isPlaying && audioContext) {
         try { audioSourceRef.current.stop(); } catch (e) {}
         const elapsed = audioContext.currentTime - startTimeRef.current;
@@ -278,9 +215,6 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
   };
 
   const handleStopPlayback = () => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
     if (audioSourceRef.current) {
         try { audioSourceRef.current.stop(); } catch (e) {}
     }
@@ -308,106 +242,21 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
         bass: 50,
         emotion: 'Neutral',
         targetDuration: undefined,
-        dynamicEmotion: true,
-        model: 'gemini-3.8-flash-tts',
+        dynamicEmotion: true
       });
       setIsDurationMode(false);
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 animate-fade-in pb-12">
-      <header className="mb-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <h1 className="text-3xl font-bold font-telugu text-slate-900">
-                {TELUGU_LABELS.generateTitle}
-            </h1>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200">
-              <Sparkles size={13} className="text-indigo-600" />
-              {TTS_MODELS.find(m => m.id === settings.model)?.name || 'Gemini TTS'}
-            </span>
-          </div>
-          <p className="text-slate-500 text-sm">
-              Convert Telugu text to natural, expressive speech with Gemini 3.8, classic preview models, and Studio Telugu engine.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-xl self-start sm:self-auto border border-slate-200 shadow-sm">
-          <label className="text-[11px] font-bold text-slate-500 pl-1">Model:</label>
-          <select
-            value={settings.model}
-            onChange={(e) => setSettings(s => ({ ...s, model: e.target.value as any }))}
-            className="bg-white text-xs font-semibold text-slate-800 py-1 px-2.5 rounded-lg border border-slate-300 outline-none focus:ring-2 focus:ring-indigo-300"
-          >
-            {TTS_MODELS.map(m => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.badge})
-              </option>
-            ))}
-          </select>
-        </div>
+    <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-12">
+      <header className="mb-6">
+        <h1 className="text-3xl font-bold font-telugu text-slate-900 mb-2">
+            {TELUGU_LABELS.generateTitle}
+        </h1>
+        <p className="text-slate-500">
+            Convert Telugu text to natural sounding speech using AI.
+        </p>
       </header>
-
-      {generationNotice && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-sm animate-fade-in shadow-sm">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-amber-950 flex items-center gap-1.5 flex-wrap">
-                <span>Studio Telugu Voice Engine</span>
-                <span className="text-[10px] bg-amber-200/80 text-amber-900 px-2 py-0.5 rounded-full font-bold">
-                  Audio Generated
-                </span>
-                <span className="text-[10px] bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full font-semibold">
-                  Zero Interruption
-                </span>
-              </p>
-              <p className="text-xs text-amber-800 mt-1 leading-relaxed">{generationNotice}</p>
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => {
-                    handleStopPlayback();
-                    speakBrowserVoice(text);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition-colors"
-                >
-                  <Volume2 size={14} />
-                  <span>Play Native Telugu Voice</span>
-                </button>
-                <span className="text-[11px] text-amber-700">
-                  Tip: Switch project or key in <strong>Settings &gt; Secrets</strong>
-                </span>
-              </div>
-            </div>
-          </div>
-          <button 
-            onClick={() => setGenerationNotice(null)}
-            className="text-amber-500 hover:text-amber-700 p-1 self-start"
-            title="Dismiss notice"
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
-
-      {generationError && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-2xl flex items-start justify-between gap-3 text-sm animate-fade-in">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle size={18} className="text-red-500 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-red-900">Synthesis Engine Notice</p>
-              <p className="text-xs text-red-700 mt-0.5">{generationError}</p>
-            </div>
-          </div>
-          <button 
-            onClick={() => setGenerationError(null)}
-            className="text-red-400 hover:text-red-600 p-1"
-            title="Dismiss notice"
-          >
-            <X size={16} />
-          </button>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Col: Voice Selection */}
@@ -417,88 +266,39 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
             </label>
             <div className="space-y-3 max-h-[600px] overflow-y-auto pr-2 custom-scrollbar">
                 {voices.map(voice => (
-                    <div
+                    <button
                         key={voice.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => handleSelectVoice(voice.id)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                handleSelectVoice(voice.id);
-                            }
-                        }}
-                        className={`w-full text-left p-3.5 rounded-xl border-2 transition-all duration-200 relative group cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500
+                        onClick={() => setSelectedVoiceId(voice.id)}
+                        className={`w-full text-left p-3 rounded-lg border-2 transition-all duration-200 relative group
                             ${selectedVoiceId === voice.id 
-                                ? 'border-indigo-600 bg-indigo-50/80 shadow-md ring-1 ring-indigo-500/20' 
+                                ? 'border-indigo-600 bg-indigo-50 shadow-sm' 
                                 : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50'}`}
                     >
                         <div className="flex justify-between items-center mb-1">
-                            <span className={`font-bold text-sm ${selectedVoiceId === voice.id ? 'text-indigo-950 font-bold' : 'text-slate-700'}`}>
+                            <span className={`font-bold ${selectedVoiceId === voice.id ? 'text-indigo-900' : 'text-slate-700'}`}>
                                 {voice.name}
                             </span>
-                            <div className="flex items-center gap-1.5">
-                                <button
-                                    type="button"
-                                    onClick={(e) => playVoicePreviewSample(e, voice)}
-                                    className="p-1 rounded-md text-slate-400 hover:text-indigo-600 hover:bg-indigo-100 transition-colors cursor-pointer"
-                                    title={`Preview ${voice.name} speech sample`}
-                                >
-                                    <Volume2 size={14} />
-                                </button>
-                                {voice.source === 'Custom' ? (
-                                    <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold border border-emerald-300">
-                                        CLONED AI
-                                    </span>
-                                ) : null}
-                            </div>
+                            {voice.source === 'Custom' && (
+                                <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded font-medium">
+                                    CLONED
+                                </span>
+                            )}
                         </div>
                         <div className="text-xs text-slate-500 flex gap-2">
                              <span className="capitalize">{voice.gender}</span> • <span>{voice.accent}</span>
                         </div>
-                        {voice.ownerName && (
-                          <div className="text-[11px] text-indigo-700 font-medium mt-1 truncate">
-                            👤 {voice.ownerName} ({voice.relationship?.replace('_', ' ') || 'Authorized'})
-                          </div>
-                        )}
                         {selectedVoiceId === voice.id && (
-                             <div className="absolute top-3 right-3 text-indigo-600">
+                             <div className="absolute top-2 right-2 text-indigo-600">
                                 <Sparkles size={16} fill="currentColor" />
                              </div>
                         )}
-                    </div>
+                    </button>
                 ))}
             </div>
         </div>
 
         {/* Middle Col: Text Input & Output */}
         <div className="lg:col-span-6 space-y-6">
-            {/* Active Voice Persona Banner */}
-            {(() => {
-              const currentVoice = voices.find(v => v.id === selectedVoiceId);
-              if (currentVoice?.source === 'Custom') {
-                return (
-                  <div className="p-3.5 bg-gradient-to-r from-emerald-50 via-teal-50 to-indigo-50 border border-emerald-200 rounded-2xl flex items-center justify-between text-xs shadow-sm">
-                    <div className="flex items-center gap-2">
-                      <Sparkles size={16} className="text-emerald-600 shrink-0" />
-                      <div>
-                        <span className="font-bold text-slate-900">
-                          Active Cloned Voice: {currentVoice.name}
-                        </span>
-                        <p className="text-slate-600 text-[11px] mt-0.5">
-                          Speaker: <strong>{currentVoice.ownerName}</strong> • ID: <span className="font-mono">{currentVoice.identificationId || 'VERIFIED'}</span>
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-[10px] bg-emerald-200/80 text-emerald-950 font-bold px-2 py-1 rounded-full border border-emerald-300">
-                      Gemini 3.8 Persona
-                    </span>
-                  </div>
-                );
-              }
-              return null;
-            })()}
-
             <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-xl shadow-slate-200/50 relative overflow-hidden">
                  
                  {isGenerating && (
@@ -511,10 +311,7 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
                             </div>
                         </div>
 
-                        <h3 className="text-xl font-bold text-slate-800 mb-1 font-telugu">ప్రాసెసింగ్ అవుతోంది...</h3>
-                        <p className="text-xs text-indigo-600 font-semibold mb-2">
-                          Synthesizing with {settings.model === 'gemini-3.8-flash-lite-tts' ? 'Gemini 3.8 Flash Lite' : 'Gemini 3.8 Flash TTS'}
-                        </p>
+                        <h3 className="text-xl font-bold text-slate-800 mb-2 font-telugu">ప్రాసెసింగ్ అవుతోంది...</h3>
                         
                         <div className="h-16 flex items-center justify-center w-full max-w-sm">
                             <p className="text-sm text-slate-600 font-medium animate-slide-up key={currentTipIndex}">
@@ -532,10 +329,74 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
                     </div>
                  )}
 
+                 {/* Quick Telugu Geeks Toolbar & Tags */}
+                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
+                       <span className="text-[10px] uppercase font-bold text-slate-400 shrink-0">Tags:</span>
+                       {EMOTION_TAGS.slice(0, 5).map((t, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setText(prev => (prev ? prev + ' ' + t.tag + ' ' : t.tag + ' '))}
+                            disabled={isGenerating}
+                            className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border transition-transform active:scale-95 ${t.color}`}
+                            title={`Insert ${t.tag}`}
+                          >
+                            {t.tag}
+                          </button>
+                       ))}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                       <button
+                         type="button"
+                         onClick={async () => {
+                            if (!text.trim()) {
+                               if (onNavigateToGeeks) {
+                                  onNavigateToGeeks();
+                               } else {
+                                  setText("[Excited] హలో గీక్స్! [Curious] అసలు లోకల్ మిషన్‌లో రన్ అయ్యే కోడ్ ప్రొడక్షన్‌లో ఎందుకు క్రాష్ అవుతుందో తెలుసా?");
+                                  setSelectedVoiceId('preset_m_tg_geeks');
+                               }
+                               return;
+                            }
+                            setIsFormattingGeeks(true);
+                            try {
+                               const formatted = await generateTeluguGeeksScript(text, 'explainer');
+                               setText(formatted);
+                               setSelectedVoiceId('preset_m_tg_geeks');
+                            } finally {
+                               setIsFormattingGeeks(false);
+                            }
+                         }}
+                         disabled={isGenerating || isFormattingGeeks}
+                         className="flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 bg-gradient-to-r from-amber-500 to-indigo-600 hover:from-amber-600 hover:to-indigo-700 text-white rounded-lg shadow-sm transition-all active:scale-95"
+                         title="Format prompt into signature Telugu Geeks script style"
+                       >
+                         {isFormattingGeeks ? (
+                            <RefreshCw size={12} className="animate-spin" />
+                         ) : (
+                            <Terminal size={12} />
+                         )}
+                         <span>⚡ గీక్స్ ఫార్మాట్ (Telugu Geeks)</span>
+                       </button>
+
+                       {onNavigateToGeeks && (
+                          <button
+                            type="button"
+                            onClick={onNavigateToGeeks}
+                            className="text-[11px] text-indigo-600 hover:text-indigo-800 font-semibold underline underline-offset-2"
+                          >
+                            Open Studio →
+                          </button>
+                       )}
+                    </div>
+                 </div>
+
                  <textarea
                     value={text}
                     onChange={(e) => setText(e.target.value)}
-                    placeholder={`మీ టెక్స్ట్‌ని ఇక్కడ టైప్ చేయండి...\n\nExample:\nనమస్కారం! [Happy] ఈ రోజు చాలా అద్భుతంగా ఉంది. [Whispering] ఇది మా రహస్యం...`}
+                    placeholder={`మీ టెక్స్ట్‌ని ఇక్కడ టైప్ చేయండి...\n\nExample:\n[Excited] హలో గీక్స్! [Curious] మీరు ఎప్పుడైనా గమనించారా... [Whispering] ఇది టాప్ సీక్రెట్ ట్రిక్!`}
                     disabled={isGenerating}
                     className="w-full h-48 p-3 resize-none outline-none text-lg font-telugu text-slate-800 placeholder:text-slate-300 bg-transparent relative z-10 disabled:opacity-50"
                 />
@@ -543,12 +404,12 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
                      <div className="flex gap-2 overflow-x-auto pb-1 max-w-[70%] scrollbar-hide">
                         {TEST_SENTENCES.slice(0, 3).map((s, i) => (
                              <button 
-                                 key={i}
-                                 onClick={() => insertSample(s)}
-                                 disabled={isGenerating}
-                                 className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded-full whitespace-nowrap transition-colors font-telugu"
-                             >
-                                 Sample {i+1}
+                                key={i}
+                                onClick={() => insertSample(s)}
+                                disabled={isGenerating}
+                                className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-1 rounded-full whitespace-nowrap transition-colors font-telugu"
+                            >
+                                Sample {i+1}
                              </button>
                         ))}
                      </div>
@@ -620,9 +481,8 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
                                         {formatTime(currentTime)} / {formatTime(totalDuration)}
                                     </span>
                                 </div>
-                                <span className="font-telugu text-amber-400 text-[10px] bg-amber-900/40 px-2 py-0.5 rounded-full border border-amber-500/30 flex items-center gap-1">
-                                    <Sparkles size={10} />
-                                    {TTS_MODELS.find(m => m.id === lastGeneratedModel)?.name || lastGeneratedModel}
+                                <span className="font-telugu text-amber-400 text-[10px] bg-amber-900/40 px-2 py-0.5 rounded-full border border-amber-500/30">
+                                    AI Voice
                                 </span>
                             </div>
                             <div className="h-1.5 bg-slate-700/50 rounded-full overflow-hidden">
@@ -634,18 +494,7 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
                         </div>
                      </div>
 
-                      <div className="flex gap-2 w-full">
-                        <button
-                          onClick={() => {
-                            handleStopPlayback();
-                            speakBrowserVoice(text);
-                          }}
-                          className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-indigo-300 hover:text-white transition-colors border border-slate-700 text-xs font-semibold"
-                          title="Play native clean speech voice without background sounds"
-                        >
-                          <Volume2 size={15} />
-                          Browser Voice
-                        </button>
+                     <div className="flex gap-2 w-full">
                         <a 
                             href={audioUrl}
                             download={`telugu-voice-${Date.now()}.wav`}
@@ -707,48 +556,6 @@ export const Generator: React.FC<GeneratorProps> = ({ voices, onLog, activeVoice
 
                 {showSettings && (
                     <div className="p-5 space-y-6">
-                        {/* Gemini 3.8 Model Selector */}
-                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                            <div className="flex items-center justify-between mb-2">
-                                <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                                    <Sparkles size={14} className="text-indigo-600" />
-                                    AI Speech Model
-                                </span>
-                                <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider bg-indigo-50 px-1.5 py-0.5 rounded">
-                                    v3.8
-                                </span>
-                            </div>
-                            <div className="space-y-1.5">
-                                {TTS_MODELS.map(m => (
-                                    <div
-                                        key={m.id}
-                                        onClick={() => setSettings(s => ({ ...s, model: m.id }))}
-                                        className={`p-2.5 rounded-lg cursor-pointer border text-left transition-all ${
-                                            settings.model === m.id
-                                                ? 'border-indigo-600 bg-white shadow-sm ring-1 ring-indigo-500/20'
-                                                : 'border-slate-200/70 bg-white/50 hover:bg-white hover:border-slate-300'
-                                        }`}
-                                    >
-                                        <div className="flex items-center justify-between mb-0.5">
-                                            <span className="text-xs font-bold text-slate-800">{m.name}</span>
-                                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                                m.id === 'studio-telugu-neural-tts' 
-                                                    ? 'bg-emerald-100 text-emerald-800' 
-                                                    : m.id === 'gemini-3.8-flash-tts' 
-                                                        ? 'bg-indigo-100 text-indigo-700' 
-                                                        : 'bg-slate-100 text-slate-600'
-                                            }`}>
-                                                {m.badge}
-                                            </span>
-                                        </div>
-                                        <p className="text-[10px] text-slate-500 leading-tight">
-                                            {m.description}
-                                        </p>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-
                         {/* Dynamic Emotion Switch */}
                         <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-100">
                             <div className="flex items-center justify-between mb-1">

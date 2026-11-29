@@ -80,6 +80,7 @@ export const TELUGU_LABELS = {
   appTitle: 'తెలుగు వాయిస్ స్టూడియో',
   subtitle: 'Telugu Voice Studio',
   navHome: 'హోమ్ (Home)',
+  navGeeks: 'తెలుగు గీక్స్ ఫార్మాట్ (Telugu Geeks)',
   navClone: 'వాయిస్ క్లోన్ (Clone)',
   navLibrary: 'లైబ్రరీ (Library)',
   generateTitle: 'వాయిస్ సృష్టించండి (Generate)',
@@ -110,6 +111,7 @@ export const EMOTION_OPTIONS = [
 ];
 
 export const TEST_SENTENCES = [
+  "[Excited] హలో గీక్స్! [Curious] అసలు లోకల్ మిషన్‌లో రన్ అయ్యే కోడ్ ప్రొడక్షన్‌లో ఎందుకు క్రాష్ అవుతుందో తెలుసా? [Whispering] ఫ్రైడే ఈవెనింగ్ 5 గంటలకి డెప్లాయ్ చేయడమే అసలు తప్పు!",
   "నమస్కారం! మీరు ఎలా ఉన్నారు?",
   "హైదరాబాద్ బిర్యానీ చాలా రుచిగా ఉంటుంది.",
   "ఏం సామి, ఎట్లున్నావ్? అంతా మంచేనా?",
@@ -124,56 +126,11 @@ export const ENROLLMENT_SCRIPT_TELUGU = `నమస్కారం. నా వా
 మనం ఎప్పుూ నిజాయితీగా, ధైర్యంగా ఉండాలి.
 ధన్యవాదాలు.`;
 
-export const TTS_MODELS = [
-  {
-    id: 'gemini-3.8-flash-tts' as const,
-    name: 'Gemini 3.8 Flash TTS',
-    badge: 'Flagship Voice Studio',
-    category: 'Gemini v3.8',
-    description: 'Advanced voice personas, nuanced emotion & expressive Telugu delivery',
-  },
-  {
-    id: 'gemini-3.8-flash-lite-tts' as const,
-    name: 'Gemini 3.8 Flash Lite TTS',
-    badge: 'High Speed & Efficiency',
-    category: 'Gemini v3.8',
-    description: 'Fast, responsive synthesis optimized for long texts & real-time dialog',
-  },
-  {
-    id: 'gemini-3.1-flash-tts-preview' as const,
-    name: 'Gemini 3.1 Flash TTS',
-    badge: 'Preview Architecture',
-    category: 'Gemini v3.1',
-    description: 'Gemini 3.1 preview neural speech model for multilingual voice generation',
-  },
-  {
-    id: 'gemini-2.5-flash-preview-tts' as const,
-    name: 'Gemini 2.5 Flash TTS',
-    badge: 'Classic Preview',
-    category: 'Legacy v2.5',
-    description: 'Earlier generation Gemini 2.5 Flash multimodal voice synthesizer',
-  },
-  {
-    id: 'gemini-2.5-pro-preview-tts' as const,
-    name: 'Gemini 2.5 Pro TTS',
-    badge: 'Studio HD Preview',
-    category: 'Legacy v2.5',
-    description: 'Earlier generation Gemini 2.5 Pro acoustic voice model',
-  },
-  {
-    id: 'studio-telugu-neural-tts' as const,
-    name: 'Studio Telugu Neural Voice',
-    badge: 'Free & Instant (No Quota Needed)',
-    category: 'Studio Engine',
-    description: 'High-fidelity Telugu synthesis engine. Works 100% offline & when API credits are depleted',
-  },
-];
-
 export const GENERATION_TIPS = [
-  "Gemini 3.8 Text-to-Speech supports expressive voice design and dynamic Telugu accents.",
-  "Use tags like [Whispering], [Dramatic] or [Excited] in your text for an expressive delivery.",
-  "Gemini 3.8 natively understands Telangana and Andhra regional vocabulary and cadence.",
-  "Try adding [Sad] at the start of a sentence and [Happy] at the end for smooth emotional shifts.",
-  "Adjust the speed slider (0.8x - 1.2x) to craft natural narration, dialogue, or news reading styles.",
-  "Gemini 3.8 Flash TTS supports conversational backchanneling and natural vocal phrasing."
+  "Use tags like [Whispering] or [Shouting] within your text for a dynamic performance.",
+  "ElevenLabs Style: The AI now understands context. Slower speeds (0.9x) improve emotional depth.",
+  "Try adding [Sad] at the start of a sentence and [Happy] at the end to hear a transition.",
+  "Did you know? Gemini 2.5 natively understands Telugu slang if you use the Dynamic Tone mode.",
+  "Use 'Neutral' emotion for news reading or documentary styles.",
+  "For professional storytelling, lower the pitch to -2 and use [Dramatic] tags."
 ];
