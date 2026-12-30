@@ -1,480 +1,1027 @@
 import React, { useState, useRef } from 'react';
-import { Mic, Upload, Youtube, CheckCircle2, AlertTriangle, FileAudio, ShieldCheck, Activity, Lock, Square, RotateCcw, Play, Cpu, Waves, Fingerprint } from 'lucide-react';
-import { TELUGU_LABELS, RELATIONSHIP_OPTIONS, ENROLLMENT_SCRIPT_TELUGU } from '../constants';
-import { VoiceProfile, Relationship } from '../types';
+import {
+  Sparkles,
+  Fingerprint,
+  Wand2,
+  ShieldCheck,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Play,
+  Pause,
+  ArrowRight,
+  Radio,
+  Cloud,
+  KeyRound,
+  Cpu,
+  Copy,
+  Check,
+} from 'lucide-react';
+import {
+  TELUGU_LABELS,
+  ENROLLMENT_SCRIPT_TELUGU,
+  CONSENT_SCRIPT_ENGLISH,
+  CONSENT_SCRIPT_TELUGU,
+  CONSENT_SCRIPTS_BY_LANGUAGE,
+  RELATIONSHIP_OPTIONS,
+  getVoiceUniqueId,
+} from '../constants';
+import { VoiceProfile, Accent, Gender, Relationship } from '../types';
+import {
+  cloneVoiceWithGemini,
+  designVoiceWithGemini,
+} from '../services/geminiService';
+import {
+  AudioRecorderCard,
+  ProcessedAudioSample,
+} from '../components/AudioRecorderCard';
+import { base64ToUint8Array } from '../services/audioUtils';
 
 interface VoiceCloningProps {
-  onVoiceCreated: (voice: VoiceProfile) => void;
+  existingVoices: VoiceProfile[];
+  onVoiceCreated: (voice: VoiceProfile, navigateTo?: 'speech' | 'live' | 'library') => void;
 }
 
-export const VoiceCloning: React.FC<VoiceCloningProps> = ({ onVoiceCreated }) => {
-  const [activeTab, setActiveTab] = useState<'record' | 'upload' | 'youtube'>('record');
-  
-  // Phase 0 & 1 Inputs
+const VOICE_DESIGN_TEMPLATES = [
+  {
+    label: 'Hyderabad Tech Creator',
+    name: 'Arjun Tech (TG)',
+    gender: 'Male' as Gender,
+    accent: 'Telangana' as Accent,
+    pitch: 'medium' as const,
+    prompt:
+      'An energetic, crisp young male Telugu tech creator from Hyderabad in his late 20s with warm studio resonance, confident pacing, and relatable friendly delivery.',
+  },
+  {
+    label: 'Telugu Audiobook Narrator',
+    name: 'Kavya Stories (AP)',
+    gender: 'Female' as Gender,
+    accent: 'Andhra' as Accent,
+    pitch: 'medium' as const,
+    prompt:
+      'A calm, velvety female Coastal Andhra narrator voice with expressive emotional range, gentle warmth, and articulate classical Telugu diction for audiobooks.',
+  },
+  {
+    label: 'Cinematic Trailer Voice',
+    name: 'Vikram Deep',
+    gender: 'Male' as Gender,
+    accent: 'Neutral' as Accent,
+    pitch: 'low' as const,
+    prompt:
+      'A deep, booming cinematic male voice with gravelly low-end authority, deliberate dramatic pauses, and studio-grade broadcast presence.',
+  },
+  {
+    label: 'Friendly Podcast Host',
+    name: 'Meghana Live',
+    gender: 'Female' as Gender,
+    accent: 'Telangana' as Accent,
+    pitch: 'high' as const,
+    prompt:
+      'A bright, upbeat conversational Telugu female podcast host with lively intonation, natural smiles in her voice, and crisp microphone clarity.',
+  },
+];
+
+export const VoiceCloning: React.FC<VoiceCloningProps> = ({
+  existingVoices,
+  onVoiceCreated,
+}) => {
+  const [labMode, setLabMode] = useState<'clone' | 'design'>('clone');
+
+  // Shared metadata
   const [voiceName, setVoiceName] = useState('');
-  const [file, setFile] = useState<File | null>(null);
-  const [youtubeUrl, setYoutubeUrl] = useState('');
-  
-  // Recording State
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordingTime, setRecordingTime] = useState(0);
-  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const timerRef = useRef<number | null>(null);
-  
-  // Consent & Auth Inputs
+  const [gender, setGender] = useState<Gender>('Male');
+  const [accent, setAccent] = useState<Accent>('Telangana');
+  const [languageCode, setLanguageCode] = useState('te-IN');
+  const [description, setDescription] = useState('');
+
+  // Instant Voice Cloning (Replication) states
+  const [sourceSample, setSourceSample] = useState<ProcessedAudioSample | null>(null);
+  const [consentSample, setConsentSample] = useState<ProcessedAudioSample | null>(null);
+  const [consentLanguage, setConsentLanguage] = useState<'en' | 'te'>('en');
   const [ownerName, setOwnerName] = useState('');
   const [relationship, setRelationship] = useState<Relationship>('self');
-  const [consentStatement, setConsentStatement] = useState('');
+  const [storageMode, setStorageMode] = useState<'cloud' | 'key' | 'inline'>('cloud');
   const [isPublicFigureSafe, setIsPublicFigureSafe] = useState(false);
   const [isRightsConfirmed, setIsRightsConfirmed] = useState(false);
+  const consentCardRef = useRef<HTMLDivElement | null>(null);
 
-  // Processing State
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [progressStep, setProgressStep] = useState<string>('');
-  const [progressValue, setProgressValue] = useState(0);
+  // Voice Design (Prompted) states
+  const [designPrompt, setDesignPrompt] = useState('');
+  const [baseVoiceId, setBaseVoiceId] = useState('');
+  const [designPitch, setDesignPitch] = useState<'low' | 'medium' | 'high'>('medium');
+  const [designPersona, setDesignPersona] = useState('Studio Narrator');
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Submission & Preview
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [createdVoice, setCreatedVoice] = useState<VoiceProfile | null>(null);
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+  const [copiedCreatedId, setCopiedCreatedId] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
+  const attachPreviewFromVoice = (voice: VoiceProfile) => {
+    if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl);
+    if (voice.sampleAudioBase64) {
+      const bytes = base64ToUint8Array(voice.sampleAudioBase64);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], {
+        type: voice.sampleAudioMimeType || 'audio/wav',
+      });
+      setPreviewAudioUrl(URL.createObjectURL(blob));
+    } else if (sourceSample?.wavUrl) {
+      setPreviewAudioUrl(sourceSample.wavUrl);
+    } else {
+      setPreviewAudioUrl(null);
     }
   };
 
-  // Recording Logic
-  const startRecording = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = mediaRecorder;
-      const chunks: BlobPart[] = [];
+  const handleCloneSubmit = async (forceInline = false) => {
+    setErrorMsg(null);
 
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-
-      mediaRecorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'audio/wav' });
-        const url = URL.createObjectURL(blob);
-        setRecordedAudioUrl(url);
-        
-        // Convert blob to File to integrate with existing flow
-        const recFile = new File([blob], "recorded_voice_sample.wav", { type: "audio/wav" });
-        setFile(recFile);
-
-        // Stop all tracks
-        stream.getTracks().forEach(track => track.stop());
-      };
-
-      mediaRecorder.start();
-      setIsRecording(true);
-      setRecordingTime(0);
-      
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = window.setInterval(() => {
-        setRecordingTime(prev => prev + 1);
-      }, 1000);
-
-    } catch (err) {
-      console.error("Error accessing microphone:", err);
-      alert("Microphone access denied. Please check your permissions.");
+    if (!voiceName.trim()) {
+      setErrorMsg('Please enter a name for your cloned voice in Step 3.');
+      return;
     }
-  };
-
-  const stopRecording = () => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+    if (!sourceSample) {
+      setErrorMsg('Please record or upload a clean 10–30 second reference voice sample in Step 1.');
+      return;
     }
-  };
-
-  const resetRecording = () => {
-    setRecordedAudioUrl(null);
-    setFile(null);
-    setRecordingTime(0);
-    setIsRecording(false);
-  };
-
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const validateInputs = () => {
-    // C0: Validate Consent
-    if (!voiceName) return "Please enter a Voice Name.";
-    if (!file) return "Please provide audio (Upload or Record).";
-    if (activeTab === 'youtube' && !youtubeUrl) return "Please provide the reference YouTube URL.";
-    if (!ownerName) return "Voice Owner Name is required.";
-    if (consentStatement.length < 20) return "Consent statement must be at least 20 characters.";
-    if (!isPublicFigureSafe) return "You must confirm this is not a public figure.";
-    if (!isRightsConfirmed) return "You must confirm ownership/rights.";
-    
-    return null;
-  };
-
-  const runSimulation = async () => {
-    const error = validateInputs();
-    if (error) {
-      alert(error);
+    if (!consentSample) {
+      setErrorMsg(
+        'Google requires a separate spoken consent recording in Step 2. Click "Record with Mic" in Step 2 and read the exact phrase shown on screen word-for-word.'
+      );
+      consentCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (!isPublicFigureSafe || !isRightsConfirmed) {
+      setErrorMsg('Please check both authorization checkboxes in Step 3 before cloning.');
       return;
     }
 
-    setIsProcessing(true);
-    setProgressValue(0);
+    const activeConsent = consentSample;
 
-    // Advanced Algorithm Simulation Steps
-    const steps = [
-      { msg: "Initializing Pipeline: Normalizing Audio (44.1kHz, 16-bit)...", time: 1000 },
-      { msg: "Phase 1: Generating 40-channel Log Mel-Spectrograms...", time: 1500 },
-      { msg: "Phase 2: Extracting Speaker Embeddings (ECAPA-TDNN Architecture)...", time: 2000 },
-      { msg: "Phase 2: Analyzing Prosody & Emotional Intonation Patterns...", time: 1800 },
-      { msg: "Phase 3: Training Acoustic Model (Tacotron 2 Decoder alignment)...", time: 2500 },
-      { msg: "Phase 3: Configuring HiFi-GAN Vocoder for Real-time Synthesis...", time: 2000 },
-      { msg: "Phase 4: Running Voice Captcha & Security Verification...", time: 1500 },
-      { msg: "Finalizing: Optimizing Latency & Indexing Voice Profile...", time: 1200 },
-    ];
-
-    for (let i = 0; i < steps.length; i++) {
-      setProgressStep(steps[i].msg);
-      // Calculate progress more smoothly
-      const targetProgress = ((i + 1) / steps.length) * 100;
-      setProgressValue(targetProgress);
-      await new Promise(r => setTimeout(r, steps[i].time));
+    // Inline Zero-Shot mode (direct speechConfig.voiceConfig.replicatedVoiceConfig on synthesis)
+    if (forceInline || storageMode === 'inline') {
+      const inlineVoice: VoiceProfile = {
+        id: `inline_clone_${Date.now()}`,
+        name: voiceName.trim(),
+        gender,
+        accent,
+        source: 'Cloned',
+        description:
+          description.trim() ||
+          `Zero-shot replicated voice (${ownerName || 'Owner'}) using Gemini replicatedVoiceConfig.`,
+        geminiMapping: gender === 'Female' ? 'Kore' : 'Zephyr',
+        inlineSampleWavBase64: sourceSample.base64,
+        inlineConsentWavBase64: activeConsent.base64,
+        sampleAudioBase64: sourceSample.base64,
+        sampleAudioMimeType: 'audio/wav',
+        languageCode,
+        model: 'gemini-3.8-flash-tts',
+        ownerName: ownerName.trim() || undefined,
+        relationship,
+        createdAt: new Date().toISOString(),
+        accentColor: '#10b981',
+      };
+      setCreatedVoice(inlineVoice);
+      attachPreviewFromVoice(inlineVoice);
+      onVoiceCreated(inlineVoice);
+      return;
     }
 
-    // Success simulation
-    const newVoice: VoiceProfile = {
-        id: `custom_${Date.now()}`,
-        name: voiceName,
-        gender: 'Male', // Mocked, usually detected in Phase 2
-        accent: 'Neutral',
-        source: 'Custom',
-        description: activeTab === 'youtube' 
-          ? `Cloned (Ref: ${youtubeUrl})` 
-          : (activeTab === 'record' ? 'Cloned from Recording' : `Cloned from file: ${file?.name}`),
-        geminiMapping: 'Fenrir', // In a real app, this would be the ID of the fine-tuned model
-        createdAt: new Date().toISOString(),
-        ownerName,
-        relationship,
-        consentText: consentStatement,
-        youtubeRef: activeTab === 'youtube' ? youtubeUrl : undefined
-    };
+    setIsSubmitting(true);
+    try {
+      const voice = await cloneVoiceWithGemini({
+        displayName: voiceName.trim(),
+        sourceAudioBase64: sourceSample.base64,
+        sourceMimeType: 'audio/wav',
+        consentAudioBase64: activeConsent.base64,
+        consentMimeType: 'audio/wav',
+        languageCode,
+        gender,
+        accent,
+        description: description.trim(),
+        store: storageMode === 'cloud',
+        model: 'gemini-3.8-flash-tts',
+      });
+      voice.ownerName = ownerName.trim() || undefined;
+      voice.relationship = relationship;
 
-    onVoiceCreated(newVoice);
-    setIsProcessing(false);
-    resetForm();
-    alert("Voice Profile Created Successfully!");
+      setCreatedVoice(voice);
+      attachPreviewFromVoice(voice);
+      onVoiceCreated(voice);
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message ||
+          'Gemini Voice Replication returned an error. Ensure your project has access to Gemini 3.8 Voices API or save as Inline Zero-Shot.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const resetForm = () => {
+  const handleDesignSubmit = async () => {
+    setErrorMsg(null);
+    if (!voiceName.trim()) {
+      setErrorMsg('Please enter a name for your designed voice.');
+      return;
+    }
+    if (designPrompt.trim().length < 15) {
+      setErrorMsg('Describe the voice timbre, accent, age, and style in at least 15 characters.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const voice = await designVoiceWithGemini({
+        displayName: voiceName.trim(),
+        prompt: designPrompt.trim(),
+        baseVoice: baseVoiceId || undefined,
+        languageCode,
+        gender,
+        accent,
+        persona: designPersona,
+        pitch: designPitch,
+        model: 'gemini-3.8-flash-tts',
+      });
+
+      setCreatedVoice(voice);
+      attachPreviewFromVoice(voice);
+      onVoiceCreated(voice);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Gemini Voice Design failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const togglePreviewPlay = () => {
+    const el = previewAudioRef.current;
+    if (!el) return;
+    if (isPlayingPreview) {
+      el.pause();
+      setIsPlayingPreview(false);
+    } else {
+      el.play().catch(() => {});
+      setIsPlayingPreview(true);
+    }
+  };
+
+  const resetForAnother = () => {
+    setCreatedVoice(null);
+    setErrorMsg(null);
     setVoiceName('');
-    setFile(null);
-    setRecordedAudioUrl(null);
-    setYoutubeUrl('');
-    setOwnerName('');
-    setRelationship('self');
-    setConsentStatement('');
-    setIsPublicFigureSafe(false);
-    setIsRightsConfirmed(false);
-    setProgressStep('');
+    setDescription('');
+    setDesignPrompt('');
+    setSourceSample(null);
+    setConsentSample(null);
+    if (previewAudioUrl) {
+      URL.revokeObjectURL(previewAudioUrl);
+      setPreviewAudioUrl(null);
+    }
   };
 
-  if (isProcessing) {
+  if (createdVoice) {
     return (
-      <div className="max-w-xl mx-auto py-24 text-center animate-fade-in relative">
-        {/* Animated Background Pulse */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 bg-indigo-50 rounded-full animate-ping opacity-20 -z-10"></div>
-        
-        <div className="mb-8 relative w-28 h-28 mx-auto">
-          {/* Outer Ring */}
-          <div className="absolute inset-0 border-4 border-indigo-100 rounded-full"></div>
-          {/* Spinning Segment */}
-          <div className="absolute inset-0 border-4 border-t-indigo-600 border-r-transparent border-b-transparent border-l-transparent rounded-full animate-spin"></div>
-          
-          <div className="absolute inset-0 flex items-center justify-center flex-col text-indigo-600 gap-1">
-             {progressValue < 30 && <Waves size={32} className="animate-pulse"/>}
-             {progressValue >= 30 && progressValue < 60 && <Fingerprint size={32} className="animate-pulse"/>}
-             {progressValue >= 60 && <Cpu size={32} className="animate-pulse"/>}
+      <div className="max-w-2xl mx-auto py-8 animate-fade-in">
+        <div className="bg-white border border-zinc-200 rounded-3xl p-8 shadow-sm space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 size={24} />
+            </div>
+            <div>
+              <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                {createdVoice.source === 'Cloned'
+                  ? 'Gemini Voice Replication Active'
+                  : 'Gemini Voice Design Active'}
+              </span>
+              <h2 className="text-xl font-bold text-zinc-950 mt-1">{createdVoice.name}</h2>
+            </div>
           </div>
-        </div>
 
-        <h3 className="text-2xl font-bold text-slate-900 mb-2 font-telugu">Training Voice Model</h3>
-        <p className="text-indigo-600 font-medium mb-8 min-h-[1.5rem] animate-pulse">{progressStep}</p>
-        
-        <div className="w-full bg-slate-100 rounded-full h-2 mb-3 overflow-hidden shadow-inner">
-          <div 
-            className="bg-gradient-to-r from-indigo-500 to-purple-600 h-2 rounded-full transition-all duration-700 ease-out" 
-            style={{ width: `${progressValue}%` }}
-          ></div>
-        </div>
-        <div className="flex justify-between text-xs text-slate-400 px-1 font-mono">
-            <span>START</span>
-            <span>{Math.round(progressValue)}%</span>
-            <span>READY</span>
+          {/* Prominent Copyable Unique Voice Clone ID */}
+          <div className="p-3.5 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                Unique Voice Clone ID (Use in Studio &amp; ChatGPT / Gemini MCP)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(getVoiceUniqueId(createdVoice));
+                  setCopiedCreatedId(true);
+                  setTimeout(() => setCopiedCreatedId(false), 1800);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-zinc-950 hover:bg-zinc-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+              >
+                {copiedCreatedId ? (
+                  <>
+                    <Check size={11} className="text-emerald-400" />
+                    <span>Copied ID</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={11} />
+                    <span>Copy Voice ID</span>
+                  </>
+                )}
+              </button>
+            </div>
+            <code className="block font-mono text-xs font-semibold text-zinc-950 break-all bg-white px-3 py-2 rounded-xl border border-zinc-200/80">
+              {getVoiceUniqueId(createdVoice)}
+            </code>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl p-3">
+              <p className="text-zinc-400">Model</p>
+              <p className="font-mono font-semibold text-zinc-900 mt-0.5">
+                {createdVoice.model || 'gemini-3.8-flash-tts'}
+              </p>
+            </div>
+            <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl p-3">
+              <p className="text-zinc-400">Accent · Language</p>
+              <p className="font-semibold text-zinc-900 mt-0.5">
+                {createdVoice.accent} · {createdVoice.languageCode || 'te-IN'}
+              </p>
+            </div>
+          </div>
+
+          {previewAudioUrl && (
+            <div className="bg-zinc-950 text-white rounded-2xl p-4 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={togglePreviewPlay}
+                  className="w-10 h-10 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 flex items-center justify-center transition-colors"
+                >
+                  {isPlayingPreview ? (
+                    <Pause size={16} fill="currentColor" />
+                  ) : (
+                    <Play size={16} fill="currentColor" className="ml-0.5" />
+                  )}
+                </button>
+                <div>
+                  <p className="text-xs font-semibold">Audition Sample Ready</p>
+                  <p className="text-[11px] text-zinc-400">
+                    Generated by Gemini 3.8 Voices API
+                  </p>
+                </div>
+              </div>
+              <audio
+                ref={previewAudioRef}
+                src={previewAudioUrl}
+                onEnded={() => setIsPlayingPreview(false)}
+                className="hidden"
+              />
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => onVoiceCreated(createdVoice, 'speech')}
+              className="flex-1 py-3 px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <span>Use in Speech Studio</span>
+              <ArrowRight size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onVoiceCreated(createdVoice, 'live')}
+              className="flex-1 py-3 px-4 rounded-xl bg-white hover:bg-zinc-50 text-zinc-900 border border-zinc-200 text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <Radio size={16} className="text-emerald-600" />
+              <span>Talk in Gemini Live</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={resetForAnother}
+            className="w-full py-2 text-xs font-medium text-zinc-500 hover:text-zinc-900 transition-colors"
+          >
+            + Clone or design another voice
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-3xl mx-auto pb-12">
-      <header className="mb-8">
-        <h1 className="text-3xl font-bold font-telugu text-slate-900 mb-3">
-          కొత్త వాయిస్ క్లోన్ చేయండి
-        </h1>
-        <p className="text-slate-500">Authorized Telugu Voice Cloning (Engine v3 - Tacotron/HiFi-GAN)</p>
+    <div className="max-w-5xl mx-auto space-y-6 pb-20 animate-fade-in">
+      {/* ElevenLabs-style Header & Segmented Switcher */}
+      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-zinc-200 pb-5">
+        <div>
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-zinc-600 bg-zinc-100 border border-zinc-200 px-2.5 py-0.5 rounded-full mb-2">
+            <Sparkles size={12} className="text-indigo-600" />
+            <span>@google/genai v3.12 · v1beta Voices API</span>
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
+            Voice Lab
+          </h1>
+          <p className="text-sm text-zinc-500 mt-1">
+            Clone your own voice with Gemini 3.8 Voice Replication or design a custom Telugu persona from text.
+          </p>
+        </div>
+
+        <div className="inline-flex p-1 bg-zinc-100 border border-zinc-200 rounded-xl self-start">
+          <button
+            type="button"
+            onClick={() => {
+              setLabMode('clone');
+              setErrorMsg(null);
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              labMode === 'clone'
+                ? 'bg-white text-zinc-950 shadow-sm'
+                : 'text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            <Fingerprint size={14} />
+            <span>Instant Voice Cloning</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLabMode('design');
+              setErrorMsg(null);
+            }}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+              labMode === 'design'
+                ? 'bg-white text-zinc-950 shadow-sm'
+                : 'text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            <Wand2 size={14} />
+            <span>Voice Design (Prompt)</span>
+          </button>
+        </div>
       </header>
 
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        {/* Tabs */}
-        <div className="flex border-b border-slate-100">
-            <button
-                onClick={() => setActiveTab('record')}
-                className={`flex-1 py-4 flex items-center justify-center gap-2 font-medium transition-colors
-                    ${activeTab === 'record' ? 'text-indigo-600 bg-indigo-50/50' : 'text-slate-500 hover:bg-slate-50'}`}
-            >
-                <Mic size={18} />
-                <span>Record Voice</span>
-            </button>
-            <button
-                onClick={() => setActiveTab('upload')}
-                className={`flex-1 py-4 flex items-center justify-center gap-2 font-medium transition-colors
-                    ${activeTab === 'upload' ? 'text-indigo-600 bg-indigo-50/50' : 'text-slate-500 hover:bg-slate-50'}`}
-            >
-                <Upload size={18} />
-                <span>Upload Audio</span>
-            </button>
-            <button
-                onClick={() => setActiveTab('youtube')}
-                className={`flex-1 py-4 flex items-center justify-center gap-2 font-medium transition-colors
-                    ${activeTab === 'youtube' ? 'text-red-600 bg-red-50/50' : 'text-slate-500 hover:bg-slate-50'}`}
-            >
-                <Youtube size={18} />
-                <span>YouTube Clip</span>
-            </button>
-        </div>
-
-        <div className="p-8 space-y-8">
-            
-            {/* SECTION 1: VOICE DETAILS */}
-            <div className="space-y-4">
-                <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider">1. Voice Details</h3>
-                <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Voice Name (వాయిస్ పేరు)</label>
-                    <input
-                        type="text"
-                        value={voiceName}
-                        onChange={(e) => setVoiceName(e.target.value)}
-                        placeholder="Ex: My Storyteller Voice"
-                        className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-200 outline-none"
-                    />
-                </div>
+      {errorMsg && (
+        <div
+          className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border ${
+            /consent|recorded phrase|step 2/i.test(errorMsg)
+              ? 'bg-amber-50 border-amber-200'
+              : 'bg-red-50 border-red-200'
+          }`}
+        >
+          <div
+            className={`flex items-start gap-2.5 text-xs ${
+              /consent|recorded phrase|step 2/i.test(errorMsg)
+                ? 'text-amber-900'
+                : 'text-red-700'
+            }`}
+          >
+            <AlertCircle
+              size={16}
+              className={`shrink-0 mt-0.5 ${
+                /consent|recorded phrase|step 2/i.test(errorMsg)
+                  ? 'text-amber-600'
+                  : 'text-red-500'
+              }`}
+            />
+            <div className="space-y-1">
+              <p
+                className={`font-semibold ${
+                  /consent|recorded phrase|step 2/i.test(errorMsg)
+                    ? 'text-amber-950'
+                    : 'text-red-900'
+                }`}
+              >
+                {/consent|recorded phrase|step 2/i.test(errorMsg)
+                  ? 'Spoken Consent Verification Required'
+                  : 'Voice API Notice'}
+              </p>
+              <p className="leading-relaxed">{errorMsg}</p>
+              {/consent|recorded phrase/i.test(errorMsg) && (
+                <p className="text-[11px] font-medium text-amber-800 pt-1">
+                  Exact phrase to read in Step 2:{' '}
+                  <span className="font-mono bg-white/80 px-1.5 py-0.5 rounded border border-amber-200 text-amber-950">
+                    &ldquo;{consentLanguage === 'te' ? CONSENT_SCRIPT_TELUGU : CONSENT_SCRIPT_ENGLISH}&rdquo;
+                  </span>
+                </p>
+              )}
             </div>
+          </div>
+          {labMode === 'clone' &&
+            sourceSample &&
+            consentSample &&
+            !/consent|recorded phrase/i.test(errorMsg) && (
+              <button
+                type="button"
+                onClick={() => handleCloneSubmit(true)}
+                className="shrink-0 px-3 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 text-white text-xs font-semibold transition-colors"
+              >
+                Use Inline Zero-Shot Instead
+              </button>
+            )}
+        </div>
+      )}
 
-            {/* SECTION 2: AUDIO SOURCE */}
-            <div className="space-y-4">
-                <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider">2. Audio Source</h3>
-                
-                {/* RECORD TAB CONTENT */}
-                {activeTab === 'record' && (
-                  <div className="bg-slate-50 rounded-xl p-6 border border-slate-200">
-                    <label className="block text-sm font-bold text-slate-700 mb-3">
-                      Read this script (స్క్రిప్ట్ చదవండి):
-                    </label>
-                    <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-inner mb-6 max-h-48 overflow-y-auto">
-                      <p className="font-telugu text-lg leading-relaxed text-slate-800 whitespace-pre-line">
-                        {ENROLLMENT_SCRIPT_TELUGU}
-                      </p>
-                    </div>
+      {labMode === 'clone' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left: Audio Samples */}
+          <div className="lg:col-span-7 space-y-5">
+            <AudioRecorderCard
+              stepBadge="STEP 1"
+              title="Reference Voice Sample"
+              subtitle="Speak clearly in a quiet room with no background music. Gemini extracts your timbre, cadence, and Telugu pronunciation."
+              recommendedDuration="10 – 30 sec"
+              scriptTitle="Suggested Telugu Enrollment Script (స్క్రిప్ట్ చదవండి)"
+              scriptText={ENROLLMENT_SCRIPT_TELUGU}
+              sample={sourceSample}
+              onSampleChange={(s) => {
+                setSourceSample(s);
+                setErrorMsg(null);
+              }}
+            />
 
-                    <div className="flex flex-col items-center justify-center gap-4">
-                        <div className="text-3xl font-mono font-bold text-slate-700">
-                          {formatTime(recordingTime)}
-                        </div>
-                        
-                        {!recordedAudioUrl ? (
-                          <button
-                            onClick={isRecording ? stopRecording : startRecording}
-                            className={`w-16 h-16 rounded-full flex items-center justify-center transition-all shadow-lg
-                              ${isRecording 
-                                ? 'bg-red-500 hover:bg-red-600 text-white animate-pulse' 
-                                : 'bg-indigo-600 hover:bg-indigo-700 text-white hover:scale-105'}`}
-                          >
-                            {isRecording ? <Square fill="currentColor" size={24} /> : <Mic size={28} />}
-                          </button>
-                        ) : (
-                          <div className="flex items-center gap-4 w-full justify-center">
-                            <audio src={recordedAudioUrl} controls className="h-10 rounded-full w-full max-w-xs" />
-                            <button 
-                              onClick={resetRecording}
-                              className="p-2 text-slate-500 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors"
-                              title="Record Again"
-                            >
-                              <RotateCcw size={20} />
-                            </button>
-                          </div>
-                        )}
-                        
-                        <p className="text-xs text-slate-500">
-                          {isRecording ? 'Recording in progress... Read clearly.' : (recordedAudioUrl ? 'Recording captured. Ready to train.' : 'Click mic to start.')}
-                        </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* YOUTUBE TAB CONTENT */}
-                {activeTab === 'youtube' && (
-                     <div className="mb-4">
-                        <div className="bg-amber-50 p-4 rounded-lg mb-4 border border-amber-100 flex items-start gap-3">
-                            <AlertTriangle className="text-amber-500 shrink-0 mt-0.5" size={18} />
-                            <div className="text-sm text-amber-800">
-                                <strong>Safety Policy:</strong> We do not automatically extract audio from YouTube. 
-                                Please provide the URL for reference, but you MUST upload the specific, rights-cleared audio clip yourself.
-                            </div>
-                        </div>
-                        <label className="block text-sm font-medium text-slate-700 mb-1">YouTube Reference URL</label>
-                        <input
-                            type="text"
-                            value={youtubeUrl}
-                            onChange={(e) => setYoutubeUrl(e.target.value)}
-                            placeholder="https://youtube.com/watch?v=..."
-                            className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-red-200 outline-none mb-4"
-                        />
-                     </div>
-                )}
-
-                {/* UPLOAD & YOUTUBE FILE INPUT */}
-                {(activeTab === 'upload' || activeTab === 'youtube') && (
-                  <div 
-                      onClick={() => fileInputRef.current?.click()}
-                      className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all group
-                          ${file ? 'border-green-400 bg-green-50' : 'border-slate-300 hover:border-indigo-400 hover:bg-slate-50'}`}
+            <div ref={consentCardRef} className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-semibold text-zinc-500">
+                  Google Consent Phrase Language (Read Exact Words Below)
+                </span>
+                <div className="inline-flex p-0.5 bg-zinc-100 border border-zinc-200 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setConsentLanguage('en')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all ${
+                      consentLanguage === 'en'
+                        ? 'bg-zinc-950 text-white shadow-sm'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
                   >
-                      <input 
-                          type="file" 
-                          ref={fileInputRef} 
-                          className="hidden" 
-                          accept="audio/*" 
-                          onChange={handleFileChange}
-                      />
-                      <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 transition-transform group-hover:scale-110
-                          ${file ? 'bg-green-100 text-green-600' : 'bg-slate-100 text-slate-400'}`}>
-                          {file ? <FileAudio size={24} /> : (activeTab === 'youtube' ? <Upload size={24} /> : <Upload size={24} />)}
-                      </div>
-                      {file ? (
-                              <p className="text-green-700 font-medium">{file.name}</p>
-                      ) : (
-                          <>
-                              <p className="text-slate-900 font-medium mb-1">
-                                  {activeTab === 'youtube' ? 'Upload Extracted Clip' : 'Upload Audio File'}
-                              </p>
-                              <p className="text-slate-500 text-xs">WAV/MP3 • Min 45s • Mono • No Music</p>
-                          </>
-                      )}
-                  </div>
-                )}
+                    English (Recommended)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConsentLanguage('te')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all ${
+                      consentLanguage === 'te'
+                        ? 'bg-zinc-950 text-white shadow-sm'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    తెలుగు (te-IN)
+                  </button>
+                </div>
+              </div>
+
+              <AudioRecorderCard
+                stepBadge="STEP 2"
+                title="Spoken Consent Verification (Exact Phrase)"
+                subtitle="Google Gemini verifies your voice matches Step 1 AND that you read the exact phrase below word-for-word with no extra words."
+                recommendedDuration="5 – 10 sec"
+                scriptTitle={
+                  consentLanguage === 'te'
+                    ? CONSENT_SCRIPTS_BY_LANGUAGE['te-IN'].label
+                    : CONSENT_SCRIPTS_BY_LANGUAGE['en-US'].label
+                }
+                scriptText={
+                  consentLanguage === 'te'
+                    ? CONSENT_SCRIPT_TELUGU
+                    : CONSENT_SCRIPT_ENGLISH
+                }
+                secondaryScriptText={
+                  consentLanguage === 'te'
+                    ? `Or switch to English above and say: "${CONSENT_SCRIPT_ENGLISH}"`
+                    : `Telugu verbatim alternative: ${CONSENT_SCRIPT_TELUGU}`
+                }
+                sample={consentSample}
+                onSampleChange={(s) => {
+                  setConsentSample(s);
+                  setErrorMsg(null);
+                }}
+              />
             </div>
+          </div>
 
-            {/* SECTION 3: CONSENT & AUTHORIZATION */}
-            <div className="bg-slate-50 p-6 rounded-xl border border-slate-200 space-y-5">
-                <div className="flex items-center gap-2 mb-2">
-                    <ShieldCheck className="text-indigo-600" size={20} />
-                    <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">3. Rights & Consent (Required)</h3>
-                </div>
+          {/* Right: Voice Metadata & Storage */}
+          <div className="lg:col-span-5 space-y-5">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-zinc-900 text-white">
+                  STEP 3
+                </span>
+                <h3 className="text-sm font-semibold text-zinc-950">
+                  Voice Identity & Storage
+                </h3>
+              </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                        <label className="block text-sm font-medium text-slate-700 mb-1">Voice Owner Name</label>
-                        <input
-                            type="text"
-                            value={ownerName}
-                            onChange={(e) => setOwnerName(e.target.value)}
-                            placeholder="Full Legal Name"
-                            className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-200 outline-none text-sm"
-                        />
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium text-slate-700 mb-1">Relationship</label>
-                        <select
-                            value={relationship}
-                            onChange={(e) => setRelationship(e.target.value as Relationship)}
-                            className="w-full p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-200 outline-none text-sm bg-white"
-                        >
-                            {RELATIONSHIP_OPTIONS.map(opt => (
-                                <option key={opt.value} value={opt.value}>{opt.label}</option>
-                            ))}
-                        </select>
-                    </div>
-                </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                  Voice Name *
+                </label>
+                <input
+                  type="text"
+                  value={voiceName}
+                  onChange={(e) => setVoiceName(e.target.value)}
+                  placeholder="e.g., Sasi's Studio Voice"
+                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-zinc-900/15 focus:border-zinc-900"
+                />
+              </div>
 
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">
-                        Consent Statement (Type exactly as shown below)
-                    </label>
-                    <p className="text-xs text-slate-500 mb-2 italic">
-                        "I, {ownerName || '[Name]'}, confirm I have rights to this voice and authorize its cloning."
-                    </p>
-                    <textarea
-                        value={consentStatement}
-                        onChange={(e) => setConsentStatement(e.target.value)}
-                        placeholder="Type confirmation here..."
-                        className="w-full p-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-200 outline-none text-sm h-20 resize-none"
-                    />
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Gender
+                  </label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value as Gender)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Neutral">Neutral</option>
+                  </select>
                 </div>
-
-                <div className="space-y-3 pt-2">
-                    <label className="flex items-start gap-3 cursor-pointer group">
-                        <div className="relative flex items-center mt-0.5">
-                            <input
-                                type="checkbox"
-                                className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-gray-400 checked:border-indigo-600 checked:bg-indigo-600"
-                                checked={isPublicFigureSafe}
-                                onChange={(e) => setIsPublicFigureSafe(e.target.checked)}
-                            />
-                            <CheckCircle2 size={12} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white opacity-0 peer-checked:opacity-100" />
-                        </div>
-                        <span className="text-sm text-slate-700 leading-tight">
-                            I declare this is <strong>NOT</strong> a public figure, politician, or celebrity voice.
-                        </span>
-                    </label>
-
-                    <label className="flex items-start gap-3 cursor-pointer group">
-                        <div className="relative flex items-center mt-0.5">
-                            <input
-                                type="checkbox"
-                                className="peer h-4 w-4 cursor-pointer appearance-none rounded border border-gray-400 checked:border-indigo-600 checked:bg-indigo-600"
-                                checked={isRightsConfirmed}
-                                onChange={(e) => setIsRightsConfirmed(e.target.checked)}
-                            />
-                            <CheckCircle2 size={12} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white opacity-0 peer-checked:opacity-100" />
-                        </div>
-                        <span className="text-sm text-slate-700 font-telugu leading-tight">
-                            {TELUGU_LABELS.consentCheckbox} (I have explicit permission).
-                        </span>
-                    </label>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Accent
+                  </label>
+                  <select
+                    value={accent}
+                    onChange={(e) => setAccent(e.target.value as Accent)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="Telangana">Telangana</option>
+                    <option value="Andhra">Andhra</option>
+                    <option value="Neutral">Neutral Telugu</option>
+                    <option value="Indian English">Indian English</option>
+                  </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Language
+                  </label>
+                  <select
+                    value={languageCode}
+                    onChange={(e) => setLanguageCode(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="te-IN">Telugu (te-IN)</option>
+                    <option value="en-IN">English India (en-IN)</option>
+                    <option value="en-US">English US (en-US)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Relationship
+                  </label>
+                  <select
+                    value={relationship}
+                    onChange={(e) => setRelationship(e.target.value as Relationship)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    {RELATIONSHIP_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                  Voice Owner Legal Name
+                </label>
+                <input
+                  type="text"
+                  value={ownerName}
+                  onChange={(e) => setOwnerName(e.target.value)}
+                  placeholder="Optional for audit trail"
+                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+
+              {/* Storage Mode */}
+              <div className="space-y-2 pt-1">
+                <label className="block text-xs font-medium text-zinc-700">
+                  Gemini Replication Mode
+                </label>
+                <div className="grid grid-cols-1 gap-2">
+                  {[
+                    {
+                      id: 'cloud' as const,
+                      title: 'Google Cloud Stored Voice (voice_...)',
+                      desc: 'Persistent ID via ai.voices.create(store: true). Works in TTS & Live.',
+                      icon: Cloud,
+                    },
+                    {
+                      id: 'key' as const,
+                      title: 'Stateless Voice Key (voicekey_...)',
+                      desc: 'Client-managed replication key via ai.voices.create(store: false).',
+                      icon: KeyRound,
+                    },
+                    {
+                      id: 'inline' as const,
+                      title: 'Inline Zero-Shot (replicatedVoiceConfig)',
+                      desc: 'Sends 24kHz WAV directly per request with zero cloud storage.',
+                      icon: Cpu,
+                    },
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    const active = storageMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStorageMode(opt.id)}
+                        className={`text-left p-3 rounded-xl border transition-all flex items-start gap-2.5 ${
+                          active
+                            ? 'border-zinc-950 bg-zinc-50 ring-1 ring-zinc-950'
+                            : 'border-zinc-200 hover:border-zinc-300 bg-white'
+                        }`}
+                      >
+                        <Icon
+                          size={15}
+                          className={`mt-0.5 shrink-0 ${
+                            active ? 'text-zinc-950' : 'text-zinc-400'
+                          }`}
+                        />
+                        <div>
+                          <p className="text-xs font-semibold text-zinc-900">{opt.title}</p>
+                          <p className="text-[11px] text-zinc-500 mt-0.5">{opt.desc}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Safety Checkboxes */}
+              <div className="bg-zinc-50 border border-zinc-200/80 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
+                  <ShieldCheck size={14} className="text-emerald-600" />
+                  <span>Authorization</span>
+                </div>
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={isPublicFigureSafe}
+                    onChange={(e) => setIsPublicFigureSafe(e.target.checked)}
+                    className="mt-0.5 rounded accent-zinc-950"
+                  />
+                  <span>
+                    I confirm this is <strong>NOT</strong> a celebrity, politician, or unauthorized public figure.
+                  </span>
+                </label>
+                <label className="flex items-start gap-2.5 cursor-pointer text-xs text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={isRightsConfirmed}
+                    onChange={(e) => setIsRightsConfirmed(e.target.checked)}
+                    className="mt-0.5 rounded accent-zinc-950"
+                  />
+                  <span className="font-telugu">{TELUGU_LABELS.consentCheckbox}</span>
+                </label>
+              </div>
+
+              {/* Live Readiness Checklist */}
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {[
+                  { ok: Boolean(sourceSample), label: '1. Voice Sample' },
+                  { ok: Boolean(consentSample), label: '2. Spoken Consent' },
+                  { ok: Boolean(voiceName.trim()), label: '3. Voice Name' },
+                  { ok: isPublicFigureSafe && isRightsConfirmed, label: '4. Authorization' },
+                ].map((item) => (
+                  <span
+                    key={item.label}
+                    className={`px-2 py-0.5 rounded-full font-medium border ${
+                      item.ok
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-zinc-50 text-zinc-400 border-zinc-200'
+                    }`}
+                  >
+                    {item.ok ? '✓ ' : '○ '}
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => handleCloneSubmit(false)}
+                className="w-full py-3.5 px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors shadow-sm"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    <span>Cloning with Gemini 3.8...</span>
+                  </>
+                ) : (
+                  <>
+                    <Fingerprint size={16} />
+                    <span>Clone Voice with Gemini 3.8</span>
+                  </>
+                )}
+              </button>
             </div>
-
-            <button
-                onClick={runSimulation}
-                disabled={isProcessing}
-                className="w-full py-4 bg-slate-900 text-white rounded-xl font-bold hover:bg-slate-800 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl"
-            >
-                <Lock size={18} className="text-indigo-300" />
-                <span className="font-telugu">Secure Train (శిక్షణ ప్రారంభించండి)</span>
-            </button>
-            <p className="text-center text-xs text-slate-400">
-                Audible watermarking will be applied to generated audio.
-            </p>
+          </div>
         </div>
-      </div>
+      ) : (
+        /* VOICE DESIGN (PROMPTED) MODE */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 space-y-5">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-5">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-950">
+                  Describe Your Ideal Voice
+                </h3>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Gemini 3.8 Flash TTS synthesizes a brand-new persistent vocal identity from your prompt.
+                </p>
+              </div>
+
+              {/* Preset Inspiration Chips */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Quick Templates
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {VOICE_DESIGN_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => {
+                        setVoiceName(tpl.name);
+                        setGender(tpl.gender);
+                        setAccent(tpl.accent);
+                        setDesignPitch(tpl.pitch);
+                        setDesignPrompt(tpl.prompt);
+                      }}
+                      className="text-xs px-3 py-1.5 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-medium transition-colors"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                  Voice Description Prompt *
+                </label>
+                <textarea
+                  rows={5}
+                  value={designPrompt}
+                  onChange={(e) => setDesignPrompt(e.target.value)}
+                  placeholder="Describe age, accent (e.g., Hyderabadi Telugu or Coastal Andhra), timbre, energy, pacing, and microphone feel..."
+                  className="w-full p-3.5 text-sm border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-zinc-900/15 focus:border-zinc-900 resize-none leading-relaxed"
+                />
+                <div className="flex justify-between text-[11px] text-zinc-400 mt-1.5">
+                  <span>Include timbre, accent, emotion & use-case</span>
+                  <span>{designPrompt.length} chars</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                  Base Voice to Remix (Optional)
+                </label>
+                <select
+                  value={baseVoiceId}
+                  onChange={(e) => setBaseVoiceId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                >
+                  <option value="">Create from scratch (no base voice)</option>
+                  {existingVoices.map((v) => (
+                    <option key={v.id} value={v.geminiVoiceId || v.geminiMapping}>
+                      Remix: {v.name} ({v.source} · {v.accent})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5">
+            <div className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-4">
+              <h3 className="text-sm font-semibold text-zinc-950">
+                Voice Attributes
+              </h3>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                  Voice Name *
+                </label>
+                <input
+                  type="text"
+                  value={voiceName}
+                  onChange={(e) => setVoiceName(e.target.value)}
+                  placeholder="e.g., Hyderabad Tech Host"
+                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Gender
+                  </label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value as Gender)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Neutral">Neutral</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Pitch
+                  </label>
+                  <select
+                    value={designPitch}
+                    onChange={(e) =>
+                      setDesignPitch(e.target.value as 'low' | 'medium' | 'high')
+                    }
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="low">Low / Deep</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High / Bright</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Accent
+                  </label>
+                  <select
+                    value={accent}
+                    onChange={(e) => setAccent(e.target.value as Accent)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="Telangana">Telangana</option>
+                    <option value="Andhra">Andhra</option>
+                    <option value="Neutral">Neutral Telugu</option>
+                    <option value="Indian English">Indian English</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                    Language
+                  </label>
+                  <select
+                    value={languageCode}
+                    onChange={(e) => setLanguageCode(e.target.value)}
+                    className="w-full px-3 py-2.5 text-sm bg-white border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                  >
+                    <option value="te-IN">Telugu (te-IN)</option>
+                    <option value="en-IN">English India (en-IN)</option>
+                    <option value="en-US">English US (en-US)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-zinc-700 mb-1.5">
+                  Persona Archetype
+                </label>
+                <input
+                  type="text"
+                  value={designPersona}
+                  onChange={(e) => setDesignPersona(e.target.value)}
+                  placeholder="e.g., Warm Storyteller, Tech YouTuber"
+                  className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 rounded-xl focus:outline-none focus:border-zinc-900"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={handleDesignSubmit}
+                className="w-full py-3.5 px-4 rounded-xl bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors shadow-sm"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 size={16} className="animate-spin" />
+                    <span>Designing Voice with Gemini 3.8...</span>
+                  </>
+                ) : (
+                  <>
+                    <Wand2 size={16} />
+                    <span>Generate Custom Voice</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

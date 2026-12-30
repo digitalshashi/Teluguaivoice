@@ -88,17 +88,17 @@ export const TeluguGeeksStudio: React.FC<TeluguGeeksStudioProps> = ({ onSendToGe
   return (
     <div className="max-w-6xl mx-auto space-y-8 animate-fade-in pb-16">
       {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-zinc-200">
         <div>
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-gradient-to-tr from-amber-500 to-indigo-600 text-white rounded-xl shadow-md">
-              <Terminal size={24} />
+            <div className="p-2.5 bg-zinc-950 text-white rounded-xl shadow-sm">
+              <Terminal size={22} />
             </div>
             <div>
-              <h1 className="text-3xl font-bold text-slate-900 font-telugu">
+              <h1 className="text-2xl font-semibold text-zinc-950 tracking-tight font-telugu">
                 తెలుగు గీక్స్ టెక్స్ట్ ఫార్మాటర్ (Telugu Geeks Format)
               </h1>
-              <p className="text-slate-500 text-sm mt-0.5">
+              <p className="text-zinc-500 text-sm mt-0.5">
                 Transform any prompt, idea, or English text into the signature high-energy Telugu Geeks audio script format.
               </p>
             </div>
@@ -107,17 +107,17 @@ export const TeluguGeeksStudio: React.FC<TeluguGeeksStudioProps> = ({ onSendToGe
 
         <button
           onClick={() => setShowFormulaGuide(!showFormulaGuide)}
-          className="flex items-center gap-2 text-xs font-semibold px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg transition-colors self-start md:self-auto border border-indigo-200"
+          className="flex items-center gap-2 text-xs font-medium px-3.5 py-2 bg-white hover:bg-zinc-50 text-zinc-700 rounded-xl transition-colors self-start md:self-auto border border-zinc-200"
         >
-          <BookOpen size={16} />
+          <BookOpen size={15} />
           <span>{showFormulaGuide ? 'Hide Format Blueprint' : 'Show Format Blueprint'}</span>
         </button>
       </header>
 
       {/* Format Blueprint / Formula Card */}
       {showFormulaGuide && (
-        <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white border border-indigo-500/30 shadow-xl relative overflow-hidden">
-          <div className="absolute right-0 top-0 w-96 h-96 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
+        <div className="bg-zinc-950 rounded-2xl p-6 text-white border border-zinc-800 shadow-lg relative overflow-hidden">
+          <div className="absolute right-0 top-0 w-96 h-96 bg-white/5 rounded-full blur-3xl pointer-events-none"></div>
           
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
@@ -245,23 +245,23 @@ export const TeluguGeeksStudio: React.FC<TeluguGeeksStudioProps> = ({ onSendToGe
                     onClick={() => setSelectedStyle(style.id)}
                     className={`w-full text-left p-3 rounded-xl border transition-all flex items-start gap-3
                       ${selectedStyle === style.id
-                        ? 'border-indigo-600 bg-indigo-50/80 shadow-sm ring-1 ring-indigo-500'
-                        : 'border-slate-200 hover:border-indigo-200 hover:bg-slate-50'
+                        ? 'border-zinc-900 bg-zinc-50 shadow-sm ring-1 ring-zinc-900'
+                        : 'border-zinc-200 hover:border-zinc-300 hover:bg-zinc-50/70'
                       }`}
                   >
-                    <div className={`p-2 rounded-lg mt-0.5 ${selectedStyle === style.id ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                    <div className={`p-2 rounded-lg mt-0.5 ${selectedStyle === style.id ? 'bg-zinc-950 text-white' : 'bg-zinc-100 text-zinc-600'}`}>
                       {getStyleIcon(style.id)}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-900 font-telugu">
+                        <span className="text-xs font-bold text-zinc-900 font-telugu">
                           {style.nameTelugu}
                         </span>
-                        <span className="text-[10px] text-indigo-600 font-medium">
+                        <span className="text-[10px] text-zinc-500 font-medium">
                           {style.name}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                      <p className="text-[11px] text-zinc-500 mt-0.5 line-clamp-1">
                         {style.description}
                       </p>
                     </div>
@@ -274,16 +274,16 @@ export const TeluguGeeksStudio: React.FC<TeluguGeeksStudioProps> = ({ onSendToGe
             <button
               onClick={handleFormat}
               disabled={isProcessing || !promptInput.trim()}
-              className="w-full py-3.5 px-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-50 text-white font-bold rounded-xl shadow-lg shadow-indigo-200 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+              className="w-full py-3 px-4 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white font-semibold rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
             >
               {isProcessing ? (
                 <>
-                  <RefreshCw size={18} className="animate-spin" />
+                  <RefreshCw size={17} className="animate-spin" />
                   <span className="font-telugu">తెలుగు గీక్స్ ఫార్మాట్ లోకి మారుస్తోంది...</span>
                 </>
               ) : (
                 <>
-                  <Sparkles size={18} />
+                  <Sparkles size={17} />
                   <span className="font-telugu">⚡ ఫార్మాట్ చేయండి (Format for Telugu Geeks)</span>
                 </>
               )}
@@ -352,18 +352,18 @@ export const TeluguGeeksStudio: React.FC<TeluguGeeksStudioProps> = ({ onSendToGe
 
             {/* Action Buttons */}
             <div className="pt-4 border-t border-slate-100 mt-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <Volume2 size={16} className="text-indigo-600" />
-                <span>Voice Preset: <strong>Telugu Geeks (Zephyr)</strong></span>
+              <div className="flex items-center gap-2 text-xs text-zinc-500">
+                <Volume2 size={16} className="text-zinc-900" />
+                <span>Voice Preset: <strong className="text-zinc-900">Telugu Geeks (Zephyr)</strong></span>
               </div>
 
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <button
                   onClick={handleSendToVoiceStudio}
                   disabled={!formattedScript.trim()}
-                  className="w-full sm:w-auto px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all text-sm font-telugu"
+                  className="w-full sm:w-auto px-5 py-2.5 bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 text-white font-semibold rounded-xl shadow-sm flex items-center justify-center gap-2 transition-all text-sm font-telugu"
                 >
-                  <Send size={16} />
+                  <Send size={15} />
                   <span>వాయిస్ స్టూడియోలో రన్ చేయండి (Synthesize Speech)</span>
                 </button>
               </div>

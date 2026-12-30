@@ -1,106 +1,67 @@
-import { VoiceSettings } from "../types";
+import { VoiceProfile, VoiceSettings } from '../types';
+import {
+  audioBufferToWavBlob,
+  decodeGeminiAudio,
+  extractWaveformPeaks,
+} from './audioUtils';
 
-// Helpers for Audio Decoding
-function decode(base64: string) {
-  // Remove any whitespace/newlines that might be in the base64 string
-  const cleanBase64 = base64.replace(/\s/g, '');
-  const binaryString = atob(cleanBase64);
-  const len = binaryString.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  return bytes;
+export interface ServerHealthInfo {
+  status: string;
+  sdk: string;
+  apiVersion: string;
+  hasApiKey: boolean;
+  ttsModels: string[];
+  liveModels: string[];
+  features: {
+    voiceReplication: boolean;
+    voiceDesign: boolean;
+    geminiLive: boolean;
+    expressiveTags: boolean;
+  };
 }
 
-async function decodeAudioData(
-  data: Uint8Array,
-  ctx: AudioContext,
-  sampleRate: number = 24000,
-  numChannels: number = 1
-): Promise<AudioBuffer> {
-  // Ensure alignment for Int16Array
-  let bufferToUse = data.buffer;
-  if (data.byteOffset !== 0 || data.byteLength % 2 !== 0) {
-      const newBuffer = new ArrayBuffer(data.byteLength + (data.byteLength % 2));
-      const newView = new Uint8Array(newBuffer);
-      newView.set(data);
-      bufferToUse = newBuffer;
-  }
-
-  const dataInt16 = new Int16Array(bufferToUse);
-  const frameCount = dataInt16.length / numChannels;
-  const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
-
-  for (let channel = 0; channel < numChannels; channel++) {
-    const channelData = buffer.getChannelData(channel);
-    for (let i = 0; i < frameCount; i++) {
-      channelData[i] = dataInt16[i * numChannels + channel] / 32768.0;
-    }
-  }
-  return buffer;
+export interface SpeechResult {
+  buffer: AudioBuffer;
+  blob: Blob;
+  mimeType: string;
+  model: string;
+  waveform: number[];
 }
 
-// Function to encode AudioBuffer to WAV for download
-function audioBufferToWav(buffer: AudioBuffer): Blob {
-  const numChannels = buffer.numberOfChannels;
-  const sampleRate = buffer.sampleRate;
-  const format = 1; // PCM
-  const bitDepth = 16;
-  
-  const length = buffer.length * numChannels * 2; // 2 bytes per sample
-  const bufferArray = new ArrayBuffer(44 + length);
-  const view = new DataView(bufferArray);
-  
-  function writeString(view: DataView, offset: number, string: string) {
-    for (let i = 0; i < string.length; i++) {
-      view.setUint8(offset + i, string.charCodeAt(i));
-    }
+export async function fetchServerHealth(): Promise<ServerHealthInfo | null> {
+  try {
+    const res = await fetch('/api/health');
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
   }
-
-  writeString(view, 0, 'RIFF');
-  view.setUint32(4, 36 + length, true);
-  writeString(view, 8, 'WAVE');
-  writeString(view, 12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, format, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * numChannels * 2, true);
-  view.setUint16(32, numChannels * 2, true);
-  view.setUint16(34, bitDepth, true);
-  writeString(view, 36, 'data');
-  view.setUint32(40, length, true);
-  
-  let offset = 44;
-  for (let i = 0; i < buffer.length; i++) {
-    for (let channel = 0; channel < numChannels; channel++) {
-      const sample = buffer.getChannelData(channel)[i];
-      let s = Math.max(-1, Math.min(1, sample));
-      s = s < 0 ? s * 0x8000 : s * 0x7FFF;
-      view.setInt16(offset, s, true);
-      offset += 2;
-    }
-  }
-  
-  return new Blob([view], { type: 'audio/wav' });
 }
 
-export const generateSpeech = async (
+export async function generateSpeech(
   text: string,
-  voiceName: string,
+  voice: VoiceProfile,
   settings: VoiceSettings,
   audioContext: AudioContext
-): Promise<{ buffer: AudioBuffer; blob: Blob }> => {
-  const response = await fetch("/api/gemini/tts", {
-    method: "POST",
+): Promise<SpeechResult> {
+  const response = await fetch('/api/gemini/tts', {
+    method: 'POST',
     headers: {
-      "Content-Type": "application/json",
+      'Content-Type': 'application/json',
     },
     body: JSON.stringify({
       text,
-      voiceName,
-      settings,
+      voiceName: voice.geminiMapping,
+      voiceId: voice.geminiVoiceId,
+      voiceKey: voice.geminiVoiceKey,
+      inlineSampleWavBase64: voice.inlineSampleWavBase64,
+      inlineConsentWavBase64: voice.inlineConsentWavBase64,
+      settings: {
+        ...settings,
+        stylePrompt:
+          settings.stylePrompt ||
+          (voice.designPrompt ? `Voice persona: ${voice.designPrompt}` : undefined),
+      },
     }),
   });
 
@@ -109,13 +70,187 @@ export const generateSpeech = async (
   if (!response.ok || !data.base64Audio) {
     throw new Error(
       data?.error ||
-        "The synthesis engine returned an empty response. This may be due to a temporary service interruption."
+        'The synthesis engine returned an empty response. Please check your text or model selection.'
     );
   }
 
-  const audioBytes = decode(data.base64Audio);
-  const audioBuffer = await decodeAudioData(audioBytes, audioContext);
-  const wavBlob = audioBufferToWav(audioBuffer);
+  const mimeType = data.mimeType || 'audio/pcm;rate=24000';
+  const audioBuffer = await decodeGeminiAudio(data.base64Audio, mimeType, audioContext);
+  const wavBlob = audioBufferToWavBlob(audioBuffer);
+  const waveform = extractWaveformPeaks(audioBuffer, 72);
 
-  return { buffer: audioBuffer, blob: wavBlob };
-};
+  return {
+    buffer: audioBuffer,
+    blob: wavBlob,
+    mimeType,
+    model: data.model || settings.model,
+    waveform,
+  };
+}
+
+export interface CloudVoiceApiItem {
+  id?: string;
+  key?: string;
+  display_name?: string;
+  type?: string;
+  model?: string;
+  language_code?: string;
+  gender?: string;
+  accent?: string;
+  description?: string;
+  expire_time?: string;
+  sample_audio?: {
+    data?: string;
+    mime_type?: string;
+  };
+}
+
+export async function fetchCloudVoices(): Promise<VoiceProfile[]> {
+  const response = await fetch('/api/gemini/voices');
+  if (!response.ok) {
+    return [];
+  }
+  const data = await response.json();
+  const list: CloudVoiceApiItem[] = Array.isArray(data.voices) ? data.voices : [];
+
+  return list
+    .filter((v) => v.type === 'replicated' || v.type === 'prompted')
+    .map((v) => {
+      const normalizedGender =
+        v.gender?.toLowerCase() === 'female'
+          ? 'Female'
+          : v.gender?.toLowerCase() === 'male'
+          ? 'Male'
+          : 'Neutral';
+      return {
+        id: v.id || `cloud_${Math.random().toString(36).slice(2, 8)}`,
+        name: v.display_name || v.id || 'Gemini Voice',
+        gender: normalizedGender,
+        accent: (v.accent as VoiceProfile['accent']) || 'Telangana',
+        source: v.type === 'replicated' ? 'Cloned' : 'Designed',
+        description:
+          v.description ||
+          (v.type === 'replicated'
+            ? 'Gemini 3.8 Replicated Voice (Google Cloud)'
+            : 'Gemini 3.8 Designed Voice (Google Cloud)'),
+        geminiMapping: v.id || v.key || 'Zephyr',
+        geminiVoiceId: v.id,
+        geminiVoiceKey: v.key,
+        languageCode: v.language_code || 'te-IN',
+        model: v.model || 'gemini-3.8-flash-tts',
+        expireTime: v.expire_time,
+        sampleAudioBase64: v.sample_audio?.data,
+        sampleAudioMimeType: v.sample_audio?.mime_type || 'audio/wav',
+        accentColor: v.type === 'replicated' ? '#10b981' : '#8b5cf6',
+      } as VoiceProfile;
+    });
+}
+
+export interface CloneVoicePayload {
+  displayName: string;
+  sourceAudioBase64: string;
+  sourceMimeType?: string;
+  consentAudioBase64: string;
+  consentMimeType?: string;
+  languageCode: string;
+  gender: 'Male' | 'Female' | 'Neutral';
+  accent: VoiceProfile['accent'];
+  description?: string;
+  store: boolean;
+  model: string;
+}
+
+export async function cloneVoiceWithGemini(
+  payload: CloneVoicePayload
+): Promise<VoiceProfile> {
+  const response = await fetch('/api/gemini/voices/clone', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.voice) {
+    throw new Error(data?.error || 'Gemini Voice Replication failed.');
+  }
+
+  const v = data.voice;
+  const identifier = v.id || v.key || 'Zephyr';
+
+  return {
+    id: v.id || `replicated_${Date.now()}`,
+    name: v.displayName || payload.displayName,
+    gender: payload.gender,
+    accent: payload.accent,
+    source: 'Cloned',
+    description:
+      v.description ||
+      payload.description ||
+      `Cloned voice via Gemini 3.8 Voice Replication (${payload.store ? 'Cloud Stored' : 'Replication Key'})`,
+    geminiMapping: identifier,
+    geminiVoiceId: v.id,
+    geminiVoiceKey: v.key,
+    languageCode: v.languageCode || payload.languageCode,
+    model: v.model || payload.model,
+    expireTime: v.expireTime,
+    sampleAudioBase64: v.sampleAudioBase64,
+    sampleAudioMimeType: v.sampleAudioMimeType || 'audio/wav',
+    createdAt: new Date().toISOString(),
+    accentColor: '#10b981',
+  };
+}
+
+export interface DesignVoicePayload {
+  displayName: string;
+  prompt: string;
+  baseVoice?: string;
+  languageCode: string;
+  gender: 'Male' | 'Female' | 'Neutral';
+  accent: VoiceProfile['accent'];
+  persona?: string;
+  pitch?: 'low' | 'medium' | 'high';
+  model: string;
+}
+
+export async function designVoiceWithGemini(
+  payload: DesignVoicePayload
+): Promise<VoiceProfile> {
+  const response = await fetch('/api/gemini/voices/design', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.voice) {
+    throw new Error(data?.error || 'Gemini Voice Design failed.');
+  }
+
+  const v = data.voice;
+  return {
+    id: v.id || `designed_${Date.now()}`,
+    name: v.displayName || payload.displayName,
+    gender: payload.gender,
+    accent: payload.accent,
+    source: 'Designed',
+    description: v.description || payload.prompt,
+    designPrompt: payload.prompt,
+    geminiMapping: v.id || 'Zephyr',
+    geminiVoiceId: v.id,
+    languageCode: v.languageCode || payload.languageCode,
+    model: v.model || payload.model,
+    expireTime: v.expireTime,
+    sampleAudioBase64: v.sampleAudioBase64,
+    sampleAudioMimeType: v.sampleAudioMimeType || 'audio/wav',
+    createdAt: new Date().toISOString(),
+    accentColor: '#8b5cf6',
+  };
+}
+
+export async function deleteCloudVoice(id: string): Promise<void> {
+  const res = await fetch(`/api/gemini/voices/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || 'Failed to delete voice from Google Cloud.');
+  }
+}
